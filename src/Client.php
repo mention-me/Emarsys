@@ -4,11 +4,13 @@ namespace Snowcap\Emarsys;
 
 use DateTime;
 use Exception;
+use InvalidArgumentException;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface as HttpClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Snowcap\Emarsys\ClientInterface as EmarsysClientInterface;
+use Snowcap\Emarsys\Exception\AuthenticationException;
 use Snowcap\Emarsys\Exception\ClientException;
 use Snowcap\Emarsys\Exception\ServerException;
 
@@ -23,6 +25,13 @@ class Client implements EmarsysClientInterface
     public const HTTP_DELETE = 'DELETE';
 
     public const LIVE_BASE_URL = 'https://api.emarsys.net/api/v2/';
+
+    /**
+     * Emarsys only accepts OIDC access tokens on v3, and WSSE on v2.
+     *
+     * @see https://dev.emarsys.com/docs/emarsys-core-api-guides/b3c3a1eba8515-authentication-in-v3-api
+     */
+    public const LIVE_V3_BASE_URL = 'https://api.emarsys.net/api/v3/';
 
     private string $baseUrl;
 
@@ -45,6 +54,9 @@ class Client implements EmarsysClientInterface
      * @param string|null                            $baseUrl        Overrides the default baseUrl if needed
      * @param array<string, int>                     $fieldsMapping  Overrides the default fields mapping if needed
      * @param array<string, array<string, int>>      $choicesMapping Overrides the default choices mapping if needed
+     * @param string|null                            $accessToken    OIDC access token. When set, it is sent as a
+     *                                                               bearer token instead of WSSE, and $baseUrl must
+     *                                                               point at v3 (see LIVE_V3_BASE_URL)
      */
     public function __construct(
         private readonly HttpClientInterface $httpClient,
@@ -54,8 +66,15 @@ class Client implements EmarsysClientInterface
         private readonly string $secret,
         ?string $baseUrl = null,
         private array $fieldsMapping = [],
-        private array $choicesMapping = []
+        private array $choicesMapping = [],
+        private readonly ?string $accessToken = null
     ) {
+        // A bad header value makes the HTTP library throw with the value in its message, so reject it here
+        // without echoing the token. Also catches '', which would send "Bearer " with no token.
+        if ($this->accessToken !== null && preg_match('/^[\x21-\x7E]+\z/', $this->accessToken) !== 1) {
+            throw new InvalidArgumentException('The Emarsys access token is empty or has invalid characters.');
+        }
+
         $this->baseUrl = $baseUrl ?? $this::LIVE_BASE_URL;
 
         if ($this->fieldsMapping === []) {
@@ -625,7 +644,12 @@ class Client implements EmarsysClientInterface
         $request = $this->requestFactory->createRequest($method, $uri);
 
         $request = $request->withHeader('Content-Type', 'application/json');
-        $request = $request->withHeader('X-WSSE', $this->getAuthenticationSignature());
+        if ($this->accessToken !== null) {
+            $request = $request->withHeader('Authorization', 'Bearer ' . $this->accessToken);
+        } else {
+            $request = $request->withHeader('X-WSSE', $this->getAuthenticationSignature());
+        }
+
         $request = $request->withBody($this->streamFactory->createStream(json_encode($body)));
 
         try {
@@ -634,6 +658,14 @@ class Client implements EmarsysClientInterface
             throw new ServerException($e->getMessage(), (int) $e->getCode(), $e);
         } catch (ClientExceptionInterface $e) {
             throw new ClientException($e->getMessage(), $e->getCode(), $e);
+        }
+
+        // Thrown before decoding, as the body may not be JSON. Callers holding a cached token can refresh it.
+        if ($response->getStatusCode() === 401) {
+            throw new AuthenticationException(
+                trim(sprintf('Emarsys rejected the credentials: 401 %s', $response->getReasonPhrase())),
+                401
+            );
         }
 
         $responseArray = json_decode((string) $response->getBody(), true);
