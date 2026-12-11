@@ -47,6 +47,9 @@ Although not extensive, there's a number of tests which cover most of the main u
 Tests are broken down into two main categories:
 1. **Unit** - These test the individual methods of the client, are located in the `tests/Unit` directory, and always mock Emarsys API responses (where required).
 2. **Integration** - These test the client's ability to interact with the Emarsys API, are located in the `tests/Integration` directory, and require a valid Emarsys API key to run.
+   - `EmarsysTest` uses WSSE on v2: set `EMARSYS_API_USERNAME` and `EMARSYS_API_SECRET`.
+   - `EmarsysOidcTest` runs the same tests on v3 with a bearer token: set `EMARSYS_CLIENT_ID` and `EMARSYS_CLIENT_SECRET` (OIDC credentials). CI does not set these yet, so it skips them.
+   - Run with `vendor/bin/phpunit tests/Integration`.
 
 The unit tests are much more extensive than the integration tests, particularly in the context of testing responses from the Emarsys API, because the integration tests
 are more prone to non-deterministic failures, because they **must** use a sandbox environment which the test harness cannot control the state of (i.e. fixtures).
