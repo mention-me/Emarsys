@@ -2,11 +2,14 @@
 
 namespace Snowcap\Emarsys\Tests\Unit;
 
+use GuzzleHttp\Psr7\Response as Psr7Response;
 use GuzzleHttp\Psr7\Utils;
 use Http\Factory\Guzzle\RequestFactory;
 use Http\Factory\Guzzle\StreamFactory;
 use Http\Mock\Client as MockClient;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\Exception;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -15,6 +18,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
 use Snowcap\Emarsys\Client;
 use Snowcap\Emarsys\ClientInterface;
+use Snowcap\Emarsys\Exception\AuthenticationException;
 use Snowcap\Emarsys\Exception\ClientException;
 use Snowcap\Emarsys\Exception\ServerException;
 use Snowcap\Emarsys\Response;
@@ -348,6 +352,91 @@ class ClientTest extends TestCase
         $response = $this->client->getEmailResponseSummary(12345);
 
         $this->assertEquals(90, $response->getData()['sent']);
+    }
+
+    public function testItSendsWsseWhenNoAccessTokenIsSet(): void
+    {
+        $this->mockClient->addResponse(new Psr7Response(200, [], '{"replyCode":0,"replyText":"OK","data":[]}'));
+
+        $this->client->getFields();
+
+        $request = $this->mockClient->getLastRequest();
+        $this->assertStringStartsWith('UsernameToken Username="dummy-api-username"', $request->getHeaderLine('X-WSSE'));
+        $this->assertFalse($request->hasHeader('Authorization'));
+    }
+
+    public function testItSendsABearerTokenToV3WhenAnAccessTokenIsSet(): void
+    {
+        $client = new Client(
+            $this->mockClient,
+            new RequestFactory(),
+            new StreamFactory(),
+            '',
+            '',
+            Client::LIVE_V3_BASE_URL,
+            accessToken: 'dummy-access-token',
+        );
+        $this->mockClient->addResponse(new Psr7Response(200, [], '{"replyCode":0,"replyText":"OK","data":[]}'));
+
+        $client->getFields();
+
+        $request = $this->mockClient->getLastRequest();
+        $this->assertSame('Bearer dummy-access-token', $request->getHeaderLine('Authorization'));
+        $this->assertFalse($request->hasHeader('X-WSSE'));
+        // v3 rejects a double slash in the path with a 403
+        $this->assertSame('https://api.emarsys.net/api/v3/field', (string) $request->getUri());
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function invalidAccessTokens(): array
+    {
+        return [
+            'empty'            => [''],
+            'trailing newline' => ["dummy-access-token\n"],
+            'space'            => ['dummy access-token'],
+        ];
+    }
+
+    #[DataProvider('invalidAccessTokens')]
+    public function testItRejectsAnInvalidAccessTokenWithoutEchoingIt(string $accessToken): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The Emarsys access token is empty or has invalid characters.');
+
+        new Client(
+            $this->mockClient,
+            new RequestFactory(),
+            new StreamFactory(),
+            '',
+            '',
+            Client::LIVE_V3_BASE_URL,
+            accessToken: $accessToken,
+        );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unauthorizedBodies(): array
+    {
+        return [
+            'JSON body'     => ['{"replyCode":1,"replyText":"Unauthorized","data":""}'],
+            'non-JSON body' => ['<html>Unauthorized</html>'],
+        ];
+    }
+
+    #[DataProvider('unauthorizedBodies')]
+    public function testItThrowsAnAuthenticationExceptionOn401(string $body): void
+    {
+        $this->mockClient->addResponse(new Psr7Response(401, [], $body));
+
+        $this->expectException(AuthenticationException::class);
+        $this->expectExceptionCode(401);
+        $this->expectExceptionMessage('Emarsys rejected the credentials: 401 Unauthorized');
+
+        $this->client->getFields();
     }
 
     private function createExpectedResponse(string $fileName): StreamInterface

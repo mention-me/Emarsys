@@ -15,6 +15,21 @@ It's main purposes are to:
 2. Fetch lists of running campaigns.
 3. Fetch 'Settings' for the Emarsys account.
 
+### Authentication
+
+The client supports two methods:
+
+1. **WSSE** (default): pass the API username and secret. It uses the v2 API (`Client::LIVE_BASE_URL`). Emarsys stops accepting WSSE on 1 February 2027.
+2. **OIDC**: pass a bearer token as `accessToken`, and `Client::LIVE_V3_BASE_URL` as the base URL. Emarsys only accepts these tokens on v3.
+
+```php
+$client = new Client($httpClient, $requestFactory, $streamFactory, '', '', Client::LIVE_V3_BASE_URL, accessToken: $token);
+```
+
+The client doesn't fetch or refresh tokens. The caller fetches them from `https://auth.emarsys.net/oauth2/token` (client credentials grant) and caches them: they last one hour, and the token endpoint is rate limited.
+
+On HTTP 401 the client throws `AuthenticationException` (a `ClientException`), for both methods. A caller holding a cached token can drop it, fetch a new one, and retry.
+
 ### Divergence
 
 Over time, in order to keep pace with modern practices, this client has diverged quite substantially from the original upstream client.
@@ -32,6 +47,9 @@ Although not extensive, there's a number of tests which cover most of the main u
 Tests are broken down into two main categories:
 1. **Unit** - These test the individual methods of the client, are located in the `tests/Unit` directory, and always mock Emarsys API responses (where required).
 2. **Integration** - These test the client's ability to interact with the Emarsys API, are located in the `tests/Integration` directory, and require a valid Emarsys API key to run.
+   - `EmarsysTest` uses WSSE on v2: set `EMARSYS_API_USERNAME` and `EMARSYS_API_SECRET`.
+   - `EmarsysOidcTest` runs the same tests on v3 with a bearer token: set `EMARSYS_CLIENT_ID` and `EMARSYS_CLIENT_SECRET` (OIDC credentials). CI does not set these yet, so it skips them.
+   - Run with `vendor/bin/phpunit tests/Integration`.
 
 The unit tests are much more extensive than the integration tests, particularly in the context of testing responses from the Emarsys API, because the integration tests
 are more prone to non-deterministic failures, because they **must** use a sandbox environment which the test harness cannot control the state of (i.e. fixtures).
