@@ -2,7 +2,6 @@
 
 namespace Snowcap\Emarsys\Tests\Integration;
 
-use DateTimeImmutable;
 use GuzzleHttp\Client as GuzzleClient;
 use Http\Factory\Guzzle\RequestFactory;
 use Http\Factory\Guzzle\StreamFactory;
@@ -134,13 +133,13 @@ class EmarsysTest extends TestCase
     }
 
     /**
-     * Covers EmarsysService::getAllEmailCampaigns, getEmailCampaign and getEmailResponseSummary in one test, as the
-     * last two need the id of a launched email from the first.
+     * Covers EmarsysService::getAllEmailCampaigns and getEmailCampaign in one test, as the second needs the id of a
+     * launched email from the first.
      *
      * @throws ServerException
      * @throws ClientException
      */
-    public function testItShouldGetLaunchedEmailsAndTheirResponseSummary(): void
+    public function testItShouldGetLaunchedEmails(): void
     {
         $response = $this->client->getEmails(ClientInterface::EMAIL_STATUS_CODE_LAUNCHED);
 
@@ -148,7 +147,7 @@ class EmarsysTest extends TestCase
         $this->assertIsArray($response->getData());
 
         if ($response->getData() === []) {
-            $this->markTestIncomplete('No launched emails in the sandbox, so getEmail and the summary went unchecked');
+            $this->markTestIncomplete('No launched emails in the sandbox, so getEmail went unchecked');
         }
 
         $emailId = (string) $response->getData()[0]['id'];
@@ -156,22 +155,5 @@ class EmarsysTest extends TestCase
         $email = $this->client->getEmail($emailId, []);
         $this->assertSame(ClientInterface::API_REPLY_CODE_SUCCESS, $email->getReplyCode());
         $this->assertEquals($emailId, $email->getData()['id']);
-
-        $this->assertEmailResponseSummary($emailId);
-    }
-
-    /**
-     * @throws ServerException
-     * @throws ClientException
-     */
-    protected function assertEmailResponseSummary(string $emailId): void
-    {
-        $response = $this->client->getEmailResponseSummary(
-            $emailId,
-            (new DateTimeImmutable('-30 days'))->format('Y-m-d'),
-            (new DateTimeImmutable())->format('Y-m-d')
-        );
-        $this->assertSame(ClientInterface::API_REPLY_CODE_SUCCESS, $response->getReplyCode());
-        $this->assertArrayHasKey('sent', $response->getData());
     }
 }

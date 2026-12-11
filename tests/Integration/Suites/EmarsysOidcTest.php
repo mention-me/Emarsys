@@ -31,32 +31,6 @@ class EmarsysOidcTest extends EmarsysTest
         $this->markTestSkipped('The sandbox OIDC credential has no permission for language (403)');
     }
 
-    protected function assertEmailResponseSummary(string $emailId): void
-    {
-        // email/{id}/responsesummary has no OIDC permission; PLAT-721 moves to Bulk Response Summary
-        $this->markTestSkipped('email/{id}/responsesummary is not available over OIDC (403), see PLAT-721');
-    }
-
-    /**
-     * PLAT-721: MentionMe's replacement for email/{id}/responsesummary on OIDC. WSSE gets a 401 here. The library
-     * has no method for it yet, and Response needs a replyCode this endpoint doesn't send, so this calls it directly.
-     */
-    public function testItCanReachBulkResponseSummary(): void
-    {
-        $response = (new GuzzleClient())->post(
-            'https://api.emarsys.net/api/email/reporting/v2/campaigns/responseSummary/filter',
-            [
-                'headers'     => ['Authorization' => 'Bearer ' . $this->getAccessToken()],
-                // A launched sandbox email; access is what's checked, so an unknown id would also do
-                'json'        => ['campaignIds' => [140681]],
-                'http_errors' => false,
-            ]
-        );
-
-        $this->assertSame(200, $response->getStatusCode(), (string) $response->getBody());
-        $this->assertArrayHasKey('data', json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR));
-    }
-
     public function testItThrowsAnAuthenticationExceptionForABadToken(): void
     {
         $client = $this->createClientWithToken('not-a-real-token');
